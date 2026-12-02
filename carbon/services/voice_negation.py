@@ -80,24 +80,36 @@ _NEGATIONS = {
 
 #: Verbs that call work off instead of denying it with a negation word, as prefixes after accent
 #: folding. Each prefix was chosen so it does not reach an agronomic word: a bare "suspend" would
-#: catch "suspension" (a formulation, "copper suspension concentrate"), and "abort" is left out
-#: because "aborto floral" is crop physiology, not a cancelled job.
+#: catch "suspension" (a formulation, "copper suspension concentrate") and the English participle
+#: ("copper suspended in water", review of #525), and "abort" is left out because "aborto floral"
+#: is crop physiology, not a cancelled job.
 _CALL_OFF_PREFIXES = (
     "cancel",  # cancel, cancelled, canceled, cancelamos, cancelado, cancelou
     "suspendi",  # suspendimos, suspendido, suspendio
-    "suspende",  # suspended, suspendemos
     "postpon",  # postpone, postponed
     "posterg",  # postergamos, postergado
+    "pospon",  # posponemos, pospone, posponer
     "pospus",  # pospusimos, pospuso
     "pospuest",  # pospuesto
     "aplaz",  # aplazamos, aplazado
     "adiad",  # adiado, adiada (pt)
 )
-_CALL_OFF_WORDS = {"skip", "skipped", "skipping", "adiamos", "adiou"}
+#: Whole words only. Not "skip": the tokenizer splits "skip-row", a planting pattern, on the hyphen.
+_CALL_OFF_WORDS = {"skipped", "skipping", "suspende", "suspenden", "suspendemos", "suspendeu", "adiamos", "adiou"}
+
+#: "called off the spray", "called it off", "call the spray off". "office" does not end on a word
+#: boundary after "off", so it does not match.
+_CALLED_OFF = re.compile(r"\bcall(?:ed|ing|s)?\s+(?:[a-z']+\s+){0,2}?off\b")
 
 #: Words that say the writer does not know something. Only meaningful next to a negation word
-#: ("not sure", "no sé", "não sei", "don't know").
-_DOUBT_WORDS = {"sure", "certain", "know", "seguro", "segura", "se", "sabemos", "sabe", "sei"}
+#: ("not sure", "não sei", "don't know").
+#:
+#: NOT a bare "se". Folded, "no sé si" (I don't know if) and the reflexive "no se lista en OMRI"
+#: (it is NOT listed, a flat denial) share the token, and reading the second as a doubt sent a
+#: denial of listing status out as a plain report (review of #525). The Spanish doubt is "se" right
+#: before "si", checked on the clause by `_KNOW_IF`.
+_DOUBT_WORDS = {"sure", "certain", "know", "seguro", "segura", "sabemos", "sabe", "sei"}
+_KNOW_IF = re.compile(r"\bse\s+si\b")
 
 #: The negation words a doubt is phrased with. Any OTHER negation word in the clause ("never",
 #: "nada", "sin") is a real denial riding along, and the clause stays negated.
@@ -150,6 +162,13 @@ _STATUS_GLUE = {
     "na",
     "em",
     "foi",
+    "se",
+    # What the status is OF. Glue, not status: "don't know the product" doubts WHICH product, and
+    # must not pass on these alone (review of #525).
+    "product",
+    "producto",
+    "produto",
+    "material",
 }
 _LISTING_WORDS = {
     "omri",
@@ -183,10 +202,6 @@ _LISTING_WORDS = {
     "labeled",
     "labelled",
     "etiqueta",
-    "product",
-    "producto",
-    "produto",
-    "material",
 }
 
 #: Words that carry no action on their own, so a clause of only these is not "content".
@@ -323,9 +338,9 @@ def _calls_off(word: str) -> bool:
 
 def _is_only_a_status_doubt(clause: str, words: list[str], negations: set[str]) -> bool:
     """True when a negated clause only doubts a material's status ("not sure if it is OMRI listed")."""
-    if re.search(r"\d", clause):
+    if re.search(r"\d", clause) or _CALLED_OFF.search(clause):
         return False
-    has_doubt = False
+    has_doubt = bool(_KNOW_IF.search(clause))
     rest = []
     for w in words:
         if w in _FILLER:
@@ -365,6 +380,7 @@ def classify(text: str, language: str = "") -> str:
             any(w in negations for w in words)
             or any(w.endswith("n't") for w in words)
             or any(_calls_off(w) for w in words)
+            or bool(_CALLED_OFF.search(clause))
         )
         if is_negated and _is_only_a_status_doubt(clause, words, negations):
             # Neither denied nor affirmed: the work in the clause next to it decides.

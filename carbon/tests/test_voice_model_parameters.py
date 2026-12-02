@@ -111,9 +111,12 @@ class SuggestionsReachANewerModelTests(SimpleTestCase):
         client = MagicMock()
         client.chat.completions.create = AsyncMock(side_effect=RuntimeError("stop, only the kwargs matter"))
         with patch("carbon.services.ai_voice_processor.async_openai_client", client):
-            asyncio.run(generate_ai_event_suggestions("walnut", season="winter"))
+            with self.assertLogs("carbon.services.ai_voice_processor", level="ERROR") as logs:
+                asyncio.run(generate_ai_event_suggestions("walnut", season="winter"))
 
         kwargs = client.chat.completions.create.call_args.kwargs
         self.assertNotIn("max_tokens", kwargs)
         self.assertNotIn("temperature", kwargs)
         self.assertGreaterEqual(kwargs["max_completion_tokens"], 1500)
+        # Its fallback line names the model too (review of #525).
+        self.assertTrue(any("gpt-6-luna" in line for line in logs.output), logs.output)

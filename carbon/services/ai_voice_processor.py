@@ -1645,7 +1645,8 @@ async def generate_ai_event_suggestions(
         return result
 
     except Exception as e:
-        logger.error(f"Error generating AI event suggestions: {e}")
+        # Model named for the same reason as the extraction call's fallback line (review of #525).
+        logger.error("Error generating AI event suggestions on model %s: %s", settings.OPENAI_MODEL, e)
         return _generate_fallback_suggestions(crop_type, season, location)
 
 

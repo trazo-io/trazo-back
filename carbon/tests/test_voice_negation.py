@@ -241,6 +241,33 @@ class CrewMessageAuditRun20261201Tests(SimpleTestCase):
         self.assertEqual(result.get("type"), "")
         self.assertEqual(result["detected_products"], [])
 
+    def test_review_of_525_call_off_edges(self):
+        # Present tense and the phrasal verb were missed; a participle and a planting pattern
+        # were caught.
+        for text in (
+            "Posponemos la aplicación de azufre por el viento",
+            "se suspende la aplicación por la lluvia",
+            "called off the spray, too windy",
+            "we called it off",
+        ):
+            self.assertEqual(classify(text), ALL, text)
+        self.assertEqual(classify("suspendemos a pulverização", "pt-BR"), ALL)
+        for text in (
+            "applied copper suspended in water on block A",
+            "planted the north field skip-row",
+            "called the office about the copper order",
+        ):
+            self.assertEqual(classify(text), NONE, text)
+
+    def test_review_of_525_doubt_edges(self):
+        # A doubt about WHICH product is not a doubt about its status.
+        self.assertEqual(classify("sprayed the north block, don't know the product"), MIXED)
+        # The reflexive "se" is a flat denial of listing, not "no sé si".
+        self.assertEqual(classify("el producto no se lista en OMRI"), ALL)
+        self.assertEqual(classify("aplicamos cobre, el producto no se lista en OMRI"), MIXED)
+        # The unaccented phone spelling of "no sé si" is still a doubt.
+        self.assertEqual(classify("aplicamos cobre, no se si esta listado en omri"), NONE)
+
     @patch("carbon.services.ai_voice_processor.OPENAI_AVAILABLE", True)
     def test_a_status_doubt_keeps_its_offer(self):
         result = _processor_returning(MODEL_ANSWER).process_voice_input(
