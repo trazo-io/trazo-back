@@ -78,6 +78,25 @@ def _looks_like_a_date(path, value):
     return bool(_DATE_VALUE.search(str(value)))
 
 
+#: The `source` the extractor stamps on a parse that never reached the model.
+FALLBACK_SOURCE = "pattern_matching_fallback"
+
+
+def model_coverage(results):
+    """(parsed, answered by the model, answered by keyword fallback) over a run's results.
+
+    THE MODEL LINE USED TO BE THE SETTING, NOT THE ANSWER. The report ended with
+    "Model: <OPENAI_MODEL>" whatever had answered, and the extractor drops to keyword matching on
+    any exception. MEASURED 2026-12-01: with OPENAI_MODEL=gpt-6-luna every call was refused for a
+    parameter the model does not take, and the report still printed "Model: gpt-6-luna" above
+    keyword-matcher results. The parse response carries `source`, so the report counts it.
+    """
+    parsed = [r.get("parsed") or {} for r in results]
+    parsed = [p for p in parsed if p.get("source")]
+    fallback = sum(1 for p in parsed if p.get("source") == FALLBACK_SOURCE)
+    return len(parsed), len(parsed) - fallback, fallback
+
+
 def sign(token, url, params):
     import base64
     import hashlib
@@ -547,6 +566,18 @@ class Command(BaseCommand):
             w("> ⚠️ **%d voice notes were NOT run** (no `--voice-base`), so nothing here measures" % len(skipped_voice))
             w("> transcription: %s." % ", ".join(sorted(skipped_voice)))
             w("")
+        parsed_n, by_model, by_fallback = model_coverage(results)
+        if by_fallback:
+            w(
+                "> ⚠️ **%d of %d parsed messages never reached the model** and were answered by keyword"
+                % (by_fallback, parsed_n)
+            )
+            w(
+                "> matching, so the rates below are not a measurement of `%s` for those. The server log"
+                % getattr(settings, "OPENAI_MODEL", "unset")
+            )
+            w("> names the error.")
+            w("")
 
         # INVARIANTS. A failure here is a defect, not a measurement.
         inv = collections.OrderedDict()
@@ -826,5 +857,8 @@ class Command(BaseCommand):
                     % (r["entry"]["id"], r["entry"]["text"].replace("|", "/")[:66], want, got)
                 )
         w("")
-        w("Model: %s" % getattr(settings, "OPENAI_MODEL", "unset"))
+        w(
+            "Model: %s (answered %d of %d parsed messages; keyword fallback %d)"
+            % (getattr(settings, "OPENAI_MODEL", "unset"), by_model, parsed_n, by_fallback)
+        )
         return "\n".join(lines)

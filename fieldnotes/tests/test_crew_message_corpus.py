@@ -182,3 +182,33 @@ class CrewMessageCorpusTests(SimpleTestCase):
             any(e["lang"] == "other" for e in self.entries),
             "no unsupported-language message left in the corpus",
         )
+
+
+class ModelCoverageTests(SimpleTestCase):
+    """The report counts who ANSWERED, not which model was configured (audit run 2026-12-01).
+
+    With OPENAI_MODEL=gpt-6-luna every call was refused and the report still printed
+    "Model: gpt-6-luna" above keyword-matcher results. Pure function over results: no database.
+    """
+
+    def test_fallback_answers_are_counted_apart_from_model_answers(self):
+        from fieldnotes.management.commands.audit_crew_messages import FALLBACK_SOURCE, model_coverage
+
+        results = [
+            {"parsed": {"source": "openai_gpt"}},
+            {"parsed": {"source": FALLBACK_SOURCE}},
+            {"parsed": {"source": FALLBACK_SOURCE}},
+            # Not parsed at all (STOP, a refused note): counted in neither column.
+            {"parsed": {}},
+            {"parsed": None},
+        ]
+        self.assertEqual(model_coverage(results), (3, 1, 2))
+
+    def test_the_fallback_name_matches_what_the_extractor_stamps(self):
+        # A renamed source string would make every fallback count as a model answer.
+        import inspect
+
+        from carbon.services import ai_voice_processor
+        from fieldnotes.management.commands.audit_crew_messages import FALLBACK_SOURCE
+
+        self.assertIn('"source": "%s"' % FALLBACK_SOURCE, inspect.getsource(ai_voice_processor))

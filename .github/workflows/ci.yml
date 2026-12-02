@@ -1320,6 +1320,7 @@ jobs:
             carbon.tests.test_voice_transcript_is_data \
             carbon.tests.test_voice_extraction_cannot_hang \
             carbon.tests.test_voice_negation \
+            carbon.tests.test_voice_model_parameters \
             carbon.tests.test_voice_water_source \
             carbon.tests.test_voice_known_activity \
             carbon.tests.test_voice_fuel_and_beneficial_release \
