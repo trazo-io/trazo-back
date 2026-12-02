@@ -23,6 +23,17 @@ reason words (`_REASON_WORDS`: weather, ground, glue) and no number is now the r
 next to it, not an affirmed action. Anything else still counts as affirmed, as before.
 This changes only which banner the confirmer reads (ALL instead of MIXED). The values are withheld
 either way, and the guard still writes nothing.
+
+Two gaps found by the crew message audit run of 2026-12-01 (`audit_crew_messages`), identical on all
+four models tried, because this check runs after the model whichever one answers:
+
+- Work CALLED OFF is denied without a "no". "Cancelamos la aplicación de azufre por el viento" came
+  back as a plain report with no review flag. Cancel, suspend, postpone and skip verbs now count as
+  negation (`_CALL_OFF_PREFIXES`, `_CALL_OFF_WORDS`).
+- A doubt about a MATERIAL'S STATUS is not a denial of the work. "Used the neighbor's copper, not
+  sure if it is OMRI listed" was reported as "some things were done and some were not". A negated
+  clause made only of a doubt word plus listing-status words (`_is_only_a_status_doubt`) now counts
+  as neither denied nor affirmed. "Not sure if we sprayed" names an action, so it stays a negation.
 """
 
 from __future__ import annotations
@@ -65,6 +76,117 @@ _NEGATIONS = {
     "nenhum",
     "nenhuma",
     "sem",
+}
+
+#: Verbs that call work off instead of denying it with a negation word, as prefixes after accent
+#: folding. Each prefix was chosen so it does not reach an agronomic word: a bare "suspend" would
+#: catch "suspension" (a formulation, "copper suspension concentrate"), and "abort" is left out
+#: because "aborto floral" is crop physiology, not a cancelled job.
+_CALL_OFF_PREFIXES = (
+    "cancel",  # cancel, cancelled, canceled, cancelamos, cancelado, cancelou
+    "suspendi",  # suspendimos, suspendido, suspendio
+    "suspende",  # suspended, suspendemos
+    "postpon",  # postpone, postponed
+    "posterg",  # postergamos, postergado
+    "pospus",  # pospusimos, pospuso
+    "pospuest",  # pospuesto
+    "aplaz",  # aplazamos, aplazado
+    "adiad",  # adiado, adiada (pt)
+)
+_CALL_OFF_WORDS = {"skip", "skipped", "skipping", "adiamos", "adiou"}
+
+#: Words that say the writer does not know something. Only meaningful next to a negation word
+#: ("not sure", "no sé", "não sei", "don't know").
+_DOUBT_WORDS = {"sure", "certain", "know", "seguro", "segura", "se", "sabemos", "sabe", "sei"}
+
+#: The negation words a doubt is phrased with. Any OTHER negation word in the clause ("never",
+#: "nada", "sin") is a real denial riding along, and the clause stays negated.
+_DOUBT_NEGATIONS = {"no", "not", "nao"}
+
+#: What a doubt about a material's listing status is made of: the glue, and at least one word of
+#: `_LISTING_WORDS`. Everything else (a verb, a crop, a block, a number) means the doubt is about
+#: the work, and so does a bare "not sure" that names no status at all.
+_STATUS_GLUE = {
+    "if",
+    "whether",
+    "it",
+    "its",
+    "it's",
+    "is",
+    "was",
+    "the",
+    "this",
+    "that",
+    "a",
+    "an",
+    "still",
+    "on",
+    "in",
+    "for",
+    "by",
+    "under",
+    "esta",
+    "es",
+    "era",
+    "el",
+    "la",
+    "lo",
+    "los",
+    "las",
+    "de",
+    "del",
+    "en",
+    "por",
+    "para",
+    "este",
+    "esto",
+    "eso",
+    "ese",
+    "o",
+    "os",
+    "as",
+    "do",
+    "da",
+    "na",
+    "em",
+    "foi",
+}
+_LISTING_WORDS = {
+    "omri",
+    "wsda",
+    "cdfa",
+    "nop",
+    "listed",
+    "list",
+    "listado",
+    "listada",
+    "lista",
+    "organic",
+    "organico",
+    "organica",
+    "approved",
+    "aprobado",
+    "aprobada",
+    "aprovado",
+    "aprovada",
+    "allowed",
+    "permitido",
+    "permitida",
+    "certified",
+    "certificado",
+    "certificada",
+    "registered",
+    "registrado",
+    "registrada",
+    "compliant",
+    "label",
+    "labeled",
+    "labelled",
+    "etiqueta",
+    "product",
+    "producto",
+    "produto",
+    "material",
 }
 
 #: Words that carry no action on their own, so a clause of only these is not "content".
@@ -195,6 +317,34 @@ def _is_only_a_reason(clause: str, content: list[str]) -> bool:
     return all(w in _REASON_WORDS for w in content)
 
 
+def _calls_off(word: str) -> bool:
+    return word in _CALL_OFF_WORDS or word.startswith(_CALL_OFF_PREFIXES)
+
+
+def _is_only_a_status_doubt(clause: str, words: list[str], negations: set[str]) -> bool:
+    """True when a negated clause only doubts a material's status ("not sure if it is OMRI listed")."""
+    if re.search(r"\d", clause):
+        return False
+    has_doubt = False
+    rest = []
+    for w in words:
+        if w in _FILLER:
+            continue
+        if w in _DOUBT_WORDS:
+            has_doubt = True
+        elif w in _DOUBT_NEGATIONS or w.endswith("n't"):
+            continue
+        elif w in negations or _calls_off(w):
+            return False
+        else:
+            rest.append(w)
+    return (
+        has_doubt
+        and all(w in _STATUS_GLUE or w in _LISTING_WORDS for w in rest)
+        and any(w in _LISTING_WORDS for w in rest)
+    )
+
+
 def classify(text: str, language: str = "") -> str:
     """NONE, ALL or MIXED for `text`, in any of English, Spanish and Portuguese.
 
@@ -211,7 +361,14 @@ def classify(text: str, language: str = "") -> str:
         content = [w for w in words if w not in _FILLER]
         if not content:
             continue
-        is_negated = any(w in negations for w in words) or any(w.endswith("n't") for w in words)
+        is_negated = (
+            any(w in negations for w in words)
+            or any(w.endswith("n't") for w in words)
+            or any(_calls_off(w) for w in words)
+        )
+        if is_negated and _is_only_a_status_doubt(clause, words, negations):
+            # Neither denied nor affirmed: the work in the clause next to it decides.
+            continue
         if is_negated:
             negated += 1
         elif not _is_only_a_reason(clause, content):

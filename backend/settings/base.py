@@ -486,6 +486,12 @@ OPENAI_API_KEY = config("OPENAI_API_KEY", default="")
 OPENAI_MODEL = config("OPENAI_MODEL", default="gpt-3.5-turbo")
 OPENAI_MAX_TOKENS = config("OPENAI_MAX_TOKENS", default=500, cast=int)
 OPENAI_TEMPERATURE = config("OPENAI_TEMPERATURE", default=0.3, cast=float)
+# Length cap for models newer than the gpt-3.5/gpt-4 families, which refuse `max_tokens` and count
+# their hidden reasoning against the cap as well as the answer. MEASURED 2026-12-01 over 119 crew
+# messages: the largest completion was 711 tokens (gpt-6-luna), and 11 answers went past the old
+# 500, which would have cut the JSON off mid-object and dropped the message to keyword matching.
+# `OPENAI_MAX_TOKENS` and `OPENAI_TEMPERATURE` still apply to the older families.
+OPENAI_MAX_COMPLETION_TOKENS = config("OPENAI_MAX_COMPLETION_TOKENS", default=2000, cast=int)
 # Seconds to wait on the extraction call before giving up and falling back to keyword
 # matching. The synchronous call had NO timeout at all, which was survivable only while its
 # one caller was a request thread a user was watching. An inbound WhatsApp note is parsed in a

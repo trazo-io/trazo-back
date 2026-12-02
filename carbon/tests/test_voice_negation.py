@@ -178,3 +178,73 @@ class ReviewOfBack88Tests(SimpleTestCase):
         result = _processor_returning(MODEL_ANSWER).process_voice_input("no apliqué nada hoy", "apples", "es-419")
         self.assertEqual(result.get("description"), "")
         self.assertEqual(result.get("type"), "")
+
+
+class CrewMessageAuditRun20261201Tests(SimpleTestCase):
+    """Two gaps the crew message audit found on 2026-12-01, the same on all four models it ran."""
+
+    def test_work_called_off_is_a_denial(self):
+        # es-neg-004 came back type=general, negation=none, no review flag: a ready suggestion
+        # for a sulphur application that was cancelled.
+        for text in (
+            "Cancelamos la aplicación de azufre por el viento",
+            "cancelled the copper spray, too windy",
+            "spray postponed to tomorrow",
+            "suspendimos el riego por la lluvia",
+            "pospusimos la poda",
+            "postergamos la fertilización",
+            "skipped block 3 today",
+        ):
+            self.assertEqual(classify(text), ALL, text)
+        self.assertEqual(classify("adiamos a pulverização por causa do vento", "pt-BR"), ALL)
+
+    def test_a_call_off_next_to_done_work_is_mixed(self):
+        for text in (
+            "regamos el bloque A, cancelamos el B",
+            "irrigated block 1, postponed block 2",
+        ):
+            self.assertEqual(classify(text), MIXED, text)
+
+    def test_a_formulation_is_not_a_call_off(self):
+        # Why the prefixes are narrow: "suspension" is a formulation, not a suspended job.
+        self.assertEqual(classify("applied copper suspension concentrate on block 2"), NONE)
+
+    def test_a_doubt_about_listing_status_is_not_a_denial(self):
+        # pro-003 was reported as "some things were done and some were not".
+        for text in (
+            "Used the neighbor's copper, not sure if it is OMRI listed",
+            "used copper, don't know if it's approved",
+            "aplicamos cobre del vecino, no sé si está listado en OMRI",
+        ):
+            self.assertEqual(classify(text), NONE, text)
+        self.assertEqual(classify("aplicamos cobre, não sei se está listado na OMRI", "pt-BR"), NONE)
+
+    def test_a_doubt_about_the_work_stays_a_negation(self):
+        # A doubt that names an action, a number, or no status at all keeps the conservative answer.
+        self.assertEqual(classify("not sure if they sprayed the copper"), ALL)
+        self.assertEqual(classify("not sure if we sprayed block 4"), ALL)
+        self.assertEqual(classify("sprayed copper, not sure"), MIXED)
+        self.assertEqual(classify("not sure if it is listed, never used it"), ALL)
+
+    def test_a_correction_keeps_the_mixed_shape(self):
+        # msg-004 expects no negation, and this answers MIXED on purpose: "bloque 5, no del 4" has
+        # the same shape as "aplicamos en el A pero no en el B", which must stay MIXED. The note
+        # goes to review either way, which is what a correction with no thread to amend needs.
+        self.assertEqual(classify("Perdon, el mensaje anterior era del bloque 5 no del 4"), MIXED)
+
+    @patch("carbon.services.ai_voice_processor.OPENAI_AVAILABLE", True)
+    def test_a_cancelled_application_never_arrives_as_a_ready_suggestion(self):
+        result = _processor_returning(MODEL_ANSWER).process_voice_input(
+            "Cancelamos la aplicación de azufre por el viento", "walnut", "es-419"
+        )
+        self.assertTrue(result.get("manual_review"))
+        self.assertEqual(result.get("type"), "")
+        self.assertEqual(result["detected_products"], [])
+
+    @patch("carbon.services.ai_voice_processor.OPENAI_AVAILABLE", True)
+    def test_a_status_doubt_keeps_its_offer(self):
+        result = _processor_returning(MODEL_ANSWER).process_voice_input(
+            "Used the neighbor's copper, not sure if it is OMRI listed", "walnut", "en-US"
+        )
+        self.assertEqual(result.get("negation"), NONE)
+        self.assertFalse(result.get("manual_review"))

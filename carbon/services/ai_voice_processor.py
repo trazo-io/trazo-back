@@ -42,6 +42,33 @@ except Exception as e:
     async_openai_client = None
 
 
+# Model families that still take the original Chat Completions knobs.
+#
+# Every model OpenAI released after them (o-series, gpt-5 and later) refuses `max_tokens` with a
+# 400 ("Unsupported parameter: 'max_tokens'"), and refuses any `temperature` but the default. Both
+# calls in this module catch every exception and fall back, so setting OPENAI_MODEL to a current
+# model did not fail loudly: every message silently went to keyword matching. MEASURED 2026-12-01
+# with OPENAI_MODEL=gpt-6-luna: 10 of 10 calls refused, 0 reached the model.
+_LEGACY_PARAMETER_FAMILIES = ("gpt-3.5", "gpt-4")
+
+
+def completion_limits(model: str, max_tokens: int, temperature: float) -> Dict[str, Any]:
+    """The length cap and sampling keyword arguments that `model` accepts.
+
+    The older families keep exactly what they were sent before. Newer models get
+    `max_completion_tokens` and no `temperature`. Their cap also has to cover hidden reasoning,
+    so it is never set below the visible-answer cap the caller asked for.
+    """
+    name = str(model or "")
+    if name.startswith("ft:"):
+        # A fine-tune is named after its base model: "ft:gpt-4o-mini-2024-07-18:org::id".
+        name = name.split(":", 2)[1]
+    if name.startswith(_LEGACY_PARAMETER_FAMILIES):
+        return {"max_tokens": max_tokens, "temperature": temperature}
+    cap = getattr(settings, "OPENAI_MAX_COMPLETION_TOKENS", 2000)
+    return {"max_completion_tokens": max(int(max_tokens), int(cap))}
+
+
 # Prompt variants are stored under one representative tag per language family. Callers send
 # whatever BCP-47 tag the client uses, and those do not match: the app's Spanish locale is
 # ``es-419`` (Latin America) while the prompt below is filed under ``es-ES``. A plain
@@ -527,8 +554,7 @@ class AIVoiceProcessor:
                     {"role": "system", "content": self._get_system_prompt(language)},
                     {"role": "user", "content": prompt},
                 ],
-                max_tokens=self.max_tokens,
-                temperature=self.temperature,
+                **completion_limits(self.model, self.max_tokens, self.temperature),
                 response_format={"type": "json_object"},
                 # Without this the call can hang forever. Tolerable while the only caller was a
                 # request thread with a user watching it; not once a background job parses an
@@ -551,7 +577,9 @@ class AIVoiceProcessor:
             return result
 
         except Exception as e:
-            logger.error(f"AI voice processing failed: {e}")
+            # The model's name goes in the line: a refused parameter fails every call on one model
+            # and none on another, and "failed: 400" alone does not say which one is configured.
+            logger.error("AI voice processing failed on model %s, falling back to keyword matching: %s", self.model, e)
             return self._fallback_processing(transcript, crop_type, language, known_activity, requested_fields)
 
     def _preprocess_transcript(self, transcript: str, language: str = "en-US") -> str:
@@ -1575,8 +1603,8 @@ async def generate_ai_event_suggestions(
         response = await async_openai_client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.7,  # Allow some creativity while maintaining consistency
-            max_tokens=1500,
+            # 0.7 allows some variety on the older families; newer models take only the default.
+            **completion_limits(settings.OPENAI_MODEL, 1500, 0.7),
             timeout=15.0,
         )
 
